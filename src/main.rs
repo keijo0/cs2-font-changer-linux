@@ -147,7 +147,8 @@ fn adjust_fontconfig_pixelsize(conf_file: &Path, scale_factor: f64, font_family:
         println!("  {} already has pixelsize rules", conf_file.file_name().unwrap().to_string_lossy());
         let re = Regex::new(r"(<double>)([\d.]+)(</double>)").unwrap();
         re.replace_all(&content, |caps: &regex::Captures| {
-            format!("{}{}{}", &caps[1], scale_factor, &caps[3])
+            let original: f64 = caps[2].parse().unwrap_or(1.0);
+            format!("{}{}{}", &caps[1], original * scale_factor, &caps[3])
         })
         .into_owned()
     } else {
