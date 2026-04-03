@@ -134,17 +134,16 @@ fn backup_style_files(style_files: &[PathBuf], backup_dir: &Path) -> io::Result<
     Ok(count)
 }
 
-fn adjust_fontconfig_pixelsize(conf_file: &Path, scale_factor: f64, font_family: Option<&str>) -> bool {
-    let content = match fs::read_to_string(conf_file) {
+fn adjust_fontconfig_pixelsize(source: &Path, dest: &Path, scale_factor: f64, font_family: Option<&str>) -> bool {
+    let content = match fs::read_to_string(source) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("  Error reading {}: {}", conf_file.display(), e);
+            eprintln!("  Error reading {}: {}", source.display(), e);
             return false;
         }
     };
 
     let new_content = if content.contains(r#"<edit name="pixelsize""#) {
-        println!("  {} already has pixelsize rules", conf_file.file_name().unwrap().to_string_lossy());
         let re = Regex::new(r"(<double>)([\d.]+)(</double>)").unwrap();
         re.replace_all(&content, |caps: &regex::Captures| {
             let original: f64 = caps[2].parse().unwrap_or(1.0);
@@ -166,16 +165,16 @@ fn adjust_fontconfig_pixelsize(conf_file: &Path, scale_factor: f64, font_family:
         content.replace("</fontconfig>", &(rule + "</fontconfig>"))
     };
 
-    match fs::write(conf_file, new_content) {
+    match fs::write(dest, new_content) {
         Ok(_) => true,
         Err(e) => {
-            eprintln!("  Error writing {}: {}", conf_file.display(), e);
+            eprintln!("  Error writing {}: {}", dest.display(), e);
             false
         }
     }
 }
 
-fn adjust_fontconfig_files(font_dir: &Path, scale_factor: f64, font_family: Option<&str>) -> usize {
+fn adjust_fontconfig_files(font_dir: &Path, backup_dir: &Path, scale_factor: f64, font_family: Option<&str>) -> usize {
     let conf_dir = font_dir.join("conf.d");
     if !conf_dir.exists() {
         println!("No conf.d directory found at {}", conf_dir.display());
@@ -184,11 +183,24 @@ fn adjust_fontconfig_files(font_dir: &Path, scale_factor: f64, font_family: Opti
 
     let valve_conf = conf_dir.join("95-valve.conf");
     let custom_conf = conf_dir.join("96-custom-scale.conf");
+    let conf_backup_dir = backup_dir.join("conf_backup");
     let mut modified = 0;
 
     if valve_conf.exists() {
         println!("\nModifying {}...", valve_conf.file_name().unwrap().to_string_lossy());
-        if adjust_fontconfig_pixelsize(&valve_conf, scale_factor, font_family) {
+
+        // Ensure we always scale from the original file, not from a previously-modified copy.
+        let valve_conf_backup = conf_backup_dir.join("95-valve.conf");
+        if !valve_conf_backup.exists() {
+            if let Err(e) = fs::create_dir_all(&conf_backup_dir) {
+                eprintln!("  Warning: could not create conf backup directory: {}", e);
+            } else if let Err(e) = fs::copy(&valve_conf, &valve_conf_backup) {
+                eprintln!("  Warning: could not backup 95-valve.conf: {}", e);
+            }
+        }
+        let source = if valve_conf_backup.exists() { &valve_conf_backup } else { &valve_conf };
+
+        if adjust_fontconfig_pixelsize(source, &valve_conf, scale_factor, font_family) {
             modified += 1;
         }
     } else {
@@ -219,8 +231,8 @@ fn restore_fonts(font_dir: &Path, backup_dir: &Path) -> io::Result<bool> {
             Ok(r) => r,
             Err(_) => continue,
         };
-        // Skip files in the style_backup sub-directory
-        if rel.starts_with("style_backup") {
+        // Skip files in the style_backup and conf_backup sub-directories
+        if rel.starts_with("style_backup") || rel.starts_with("conf_backup") {
             continue;
         }
         let target = font_dir.join(rel);
@@ -231,6 +243,19 @@ fn restore_fonts(font_dir: &Path, backup_dir: &Path) -> io::Result<bool> {
         println!("Restored: {}", rel.display());
         restored = true;
     }
+
+    // Restore conf backup (95-valve.conf) if present
+    let conf_backup = backup_dir.join("conf_backup").join("95-valve.conf");
+    if conf_backup.exists() {
+        let live_conf = font_dir.join("conf.d").join("95-valve.conf");
+        if let Some(parent) = live_conf.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(&conf_backup, &live_conf)?;
+        println!("Restored: conf.d/95-valve.conf");
+        restored = true;
+    }
+
     Ok(restored)
 }
 
@@ -367,7 +392,7 @@ fn main() -> io::Result<()> {
             }
 
             println!("\n--- Adjusting font sizes ---");
-            let modified = adjust_fontconfig_files(&font_dir, scale_factor, None);
+            let modified = adjust_fontconfig_files(&font_dir, &backup_dir, scale_factor, None);
             if modified > 0 {
                 println!("\n✓ Modified {} files!", modified);
                 println!("Restart CS2 to see changes.");
@@ -414,7 +439,7 @@ fn main() -> io::Result<()> {
             let fonts_success = replace_fonts(&font_dir, &font_path)?;
 
             println!("\n--- Adjusting font sizes ---");
-            let modified = adjust_fontconfig_files(&font_dir, scale_factor, None);
+            let modified = adjust_fontconfig_files(&font_dir, &backup_dir, scale_factor, None);
             println!("Modified {} files", modified);
 
             if fonts_success {
