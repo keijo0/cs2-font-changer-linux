@@ -1,0 +1,9 @@
+[package]
+name = "cs2-font-changer"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+walkdir = "2"
+dirs = "5"
+regex = "1"
