@@ -357,13 +357,13 @@ fn main() -> io::Result<()> {
             println!("\n--- Finding style files ---");
             let style_files = find_style_files(&panorama_dir);
             if style_files.is_empty() {
-                println!("No style files found!");
-                return Ok(());
+                println!("No style files found (they may be packed inside VPK archives).");
+                println!("Proceeding with fontconfig adjustment...");
+            } else {
+                println!("Found {} style files", style_files.len());
+                println!("\n--- Backing up style files ---");
+                backup_style_files(&style_files, &backup_dir)?;
             }
-            println!("Found {} style files", style_files.len());
-
-            println!("\n--- Backing up style files ---");
-            backup_style_files(&style_files, &backup_dir)?;
 
             println!("\n--- Adjusting font sizes ---");
             let modified = adjust_fontconfig_files(&font_dir, scale_factor, None);
